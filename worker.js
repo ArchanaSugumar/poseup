@@ -25,7 +25,10 @@ export default {
     if (env.APP_PASSCODE && req.headers.get('x-passcode') !== env.APP_PASSCODE) {
       return json({ error: 'unauthorized' }, 401);
     }
-    if (!env.ANTHROPIC_API_KEY) return json({ error: 'ANTHROPIC_API_KEY is not set' }, 500);
+    if (!env.ANTHROPIC_API_KEY) {
+      const seen = Object.keys(env).filter(k => k !== 'ASSETS').join(', ') || 'none';
+      return json({ error: 'ANTHROPIC_API_KEY is not set. Settings this Worker can see: ' + seen }, 500);
+    }
 
     let body;
     try { body = await req.json(); } catch { return json({ error: 'bad request' }, 400); }
