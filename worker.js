@@ -20,13 +20,74 @@ const PROMPT = 'You are a friendly photo pose coach. Look at the photo: the outf
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json' } });
 
+// ---- Image generation (Google Gemini image model) ----
+function findImage(o) {
+  if (!o || typeof o !== 'object') return null;
+  const inl = o.inlineData || o.inline_data;
+  if (inl && typeof inl.data === 'string' && inl.data.length > 500) return { data: inl.data, mime: inl.mimeType || inl.mime_type || 'image/png' };
+  if (typeof o.data === 'string' && o.data.length > 500 && (o.type === 'image' || o.mime_type || o.mimeType)) {
+    return { data: o.data, mime: o.mime_type || o.mimeType || 'image/png' };
+  }
+  for (const k in o) { const r = findImage(o[k]); if (r) return r; }
+  return null;
+}
+const errText = async (res) => {
+  try { const e = await res.json(); return (e.error && (e.error.message || e.error.status)) || ''; } catch { return ''; }
+};
+async function generateImage(env, image, instruction) {
+  const model = env.GEMINI_MODEL || 'gemini-3.1-flash-image';
+  const text = 'Edit this photo. Keep the same person: same face, skin tone, hair, body shape and outfit. ' +
+    instruction + ' Make the result a natural, photorealistic photo with consistent lighting. Keep the same framing and portrait orientation.';
+  const headers = { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY };
+  // Current Interactions API
+  let res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+    method: 'POST', headers,
+    body: JSON.stringify({ model, input: [{ type: 'text', text }, { type: 'image', mime_type: 'image/jpeg', data: image }] })
+  });
+  if (res.ok) {
+    const out = findImage(await res.json());
+    if (out) return { out };
+    return { error: 'The image model returned no picture. Try a different pose or background.' };
+  }
+  const firstErr = res.status + ' ' + (await errText(res));
+  // Fallback: classic generateContent endpoint
+  res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
+    method: 'POST', headers,
+    body: JSON.stringify({
+      contents: [{ parts: [{ text }, { inlineData: { mimeType: 'image/jpeg', data: image } }] }],
+      generationConfig: { responseModalities: ['TEXT', 'IMAGE'] }
+    })
+  });
+  if (res.ok) {
+    const out = findImage(await res.json());
+    if (out) return { out };
+    return { error: 'The image model returned no picture. Try a different pose or background.' };
+  }
+  return { error: 'Image service error: ' + firstErr.slice(0, 120) + ' | ' + res.status + ' ' + (await errText(res)).slice(0, 120) };
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
-    if (url.pathname !== '/api/suggest') return env.ASSETS.fetch(req);
+    if (url.pathname !== '/api/suggest' && url.pathname !== '/api/generate') return env.ASSETS.fetch(req);
     if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405);
     if (env.APP_PASSCODE && req.headers.get('x-passcode') !== env.APP_PASSCODE) {
       return json({ error: 'unauthorized' }, 401);
+    }
+    if (url.pathname === '/api/generate') {
+      if (!env.GEMINI_API_KEY) return json({ error: 'GEMINI_API_KEY is not set on the Worker' }, 500);
+      let b;
+      try { b = await req.json(); } catch { return json({ error: 'bad request' }, 400); }
+      if (!b || typeof b.image !== 'string' || b.image.length > 3000000 || typeof b.instruction !== 'string' || b.instruction.length > 1200) {
+        return json({ error: 'bad request' }, 400);
+      }
+      try {
+        const r = await generateImage(env, b.image, b.instruction);
+        if (r.error) return json({ error: r.error }, 502);
+        return json({ image: r.out.data, mime: r.out.mime });
+      } catch (e) {
+        return json({ error: 'Image service unreachable' }, 502);
+      }
     }
     if (!env.ANTHROPIC_API_KEY) {
       const seen = Object.keys(env).filter(k => k !== 'ASSETS').join(', ') || 'none';

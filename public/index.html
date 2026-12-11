@@ -42,6 +42,11 @@ h3{font-size:16px;margin:18px 2px 4px}
 #pvt{font-size:14px;margin:10px 2px}
 .bgrow{display:flex;gap:10px;overflow-x:auto;padding-bottom:8px}.bgrow .pose.bg{flex:0 0 140px}.bgrow .pose.bg .ph{margin-bottom:6px}.bgnote{font-size:13px;color:var(--mute);padding:4px 2px}
 .hf{display:block;margin-top:4px}
+.aibtn{width:100%;margin:6px 0 4px}
+#ai{position:fixed;inset:0;background:rgba(10,8,20,.85);display:flex;align-items:center;justify-content:center;padding:16px;z-index:11}
+#aic{width:100%;max-height:50vh;object-fit:contain;border-radius:14px;display:block;background:#000}
+.ailab{display:block;font-size:13px;color:var(--mute);margin-top:10px}.ailab select{display:block;width:100%;margin-top:4px;font:inherit;padding:10px;border-radius:12px;border:1px solid var(--mute);background:var(--bg);color:var(--ink)}
+#aimsg{font-size:13px;color:var(--mute);min-height:18px;margin:10px 2px}
 .pose{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch}
 #res{display:none}#res.show{display:block}
 #big{width:100%;border-radius:20px;display:block}
@@ -79,6 +84,7 @@ h3{font-size:16px;margin:18px 2px 4px}
   <div id="poses"></div>
   <h3>Background ideas</h3>
   <div id="bgs" class="bgrow"></div>
+  <button id="aibtn" class="pri aibtn">✨ AI studio: new pose or background</button>
 </div>
 
 <div id="res">
@@ -87,9 +93,18 @@ h3{font-size:16px;margin:18px 2px 4px}
   <div id="why"></div>
   <h3>Pose ideas for your next shot</h3>
   <div id="scene2"></div><div id="poses2"></div>
+  <button id="aibtn2" class="pri aibtn">✨ AI studio: new pose or background</button>
   <div class="row" style="margin-top:12px"><button id="retake">Retake</button><button id="save" class="pri">Save this one</button></div>
 </div>
 <div id="pv" hidden><div class="pvbox"><canvas id="pvc"></canvas><div id="pvt"></div><div class="row"><button id="pvtog">Show original</button><button id="pvuse" class="pri">Use this framing</button></div><button id="pvx" style="width:100%;margin-top:8px">Close</button></div></div>
+<div id="ai" hidden><div class="pvbox">
+  <canvas id="aic"></canvas>
+  <label class="ailab">Pose<select id="aipose"></select></label>
+  <label class="ailab">Background<select id="aibg"></select></label>
+  <div id="aimsg"></div>
+  <div class="row"><button id="aitog" disabled>Show original</button><button id="aigo" class="pri">✨ Generate</button></div>
+  <div class="row" style="margin-top:8px"><button id="aisave" disabled>Save</button><button id="aix">Close</button></div>
+</div></div>
 <div id="msg"></div>
 </div>
 
@@ -375,6 +390,56 @@ $('save').onclick=async()=>{
 $('pvtog').onclick=()=>{pvOrig=!pvOrig;drawPv();};
 $('pvx').onclick=()=>{$('pv').hidden=true;};
 $('pvuse').onclick=()=>{$('pv').hidden=true;const tip=$('tip');tip.hidden=false;tip.textContent='📷 '+pvIdea.title+' — '+pvIdea.how;showGhost(frameSvg(pvIdea.box,false));};
+let aiSrc=null,aiOut=null,aiOrig=false,aiBusy=false;
+function aiShow(c){const a=$('aic');a.width=c.width;a.height=c.height;a.getContext('2d').drawImage(c,0,0);}
+function openAi(src){
+ if(!scene||!src){msg.textContent='Tap Live tips first, so the app knows your outfit and background.';return;}
+ aiSrc=src;aiOut=null;aiOrig=false;
+ const ps=$('aipose'),bs=$('aibg');ps.replaceChildren();bs.replaceChildren();
+ const o=(sel,v,t)=>{const e=document.createElement('option');e.value=v;e.textContent=t;sel.append(e);};
+ o(ps,'-1','Keep my pose');(scene.poses||[]).forEach((q,i)=>o(ps,String(i),(q.emoji||'')+' '+q.title));
+ o(bs,'-1','Keep my background');bgList().forEach((b,i)=>o(bs,String(i),'🖼 '+b.title));
+ aiShow(apply(src,PRESETS.original,700));
+ $('aimsg').textContent='Pick a pose, a background, or both, then tap Generate. It takes about 10 to 30 seconds.';
+ $('aitog').disabled=true;$('aisave').disabled=true;$('ai').hidden=false;
+}
+function aiInstruction(){
+ const pi=+$('aipose').value,bi=+$('aibg').value,parts=[];
+ const q=pi>=0&&scene.poses&&scene.poses[pi],b=bi>=0&&bgList()[bi];
+ if(q)parts.push('Change the person\'s pose to: '+q.title+'. '+(q.how||'')+' Face: '+(q.face||'natural')+'. Hands: '+(q.hands||'natural')+'.'+(isFinite(q.tilt)&&q.tilt?' Tilt the head about '+q.tilt+' degrees.':''));
+ if(b)parts.push('Replace the background with a realistic '+b.title.toLowerCase()+' scene ('+(b.why||'')+'). Match the lighting, colour and shadows on the person to the new background.');
+ return parts.join(' ');
+}
+$('aigo').onclick=async()=>{
+ if(aiBusy)return;
+ const ins=aiInstruction();
+ if(!ins){$('aimsg').textContent='Pick a pose or a background first.';return;}
+ aiBusy=true;$('aigo').disabled=true;$('aimsg').textContent='Generating… this takes about 10 to 30 seconds.';
+ try{
+  const c=apply(aiSrc,PRESETS.original,1024);
+  const image=c.toDataURL('image/jpeg',.85).split(',')[1];
+  const res=await fetch('/api/generate',{method:'POST',headers:{'content-type':'application/json','x-passcode':getPass()},body:JSON.stringify({image,instruction:ins})});
+  let r=null;try{r=await res.json();}catch(_){}
+  if(res.status===401){localStorage.removeItem('pp_pass');throw new Error('Wrong or missing passcode. Close and try again.');}
+  if(!res.ok||!r||!r.image)throw new Error((r&&r.error)||('server '+res.status));
+  const img=new Image();
+  await new Promise((ok,bad)=>{img.onload=ok;img.onerror=()=>bad(new Error('Could not read the generated picture'));img.src='data:'+(r.mime||'image/png')+';base64,'+r.image;});
+  const oc=document.createElement('canvas');oc.width=img.naturalWidth;oc.height=img.naturalHeight;oc.getContext('2d').drawImage(img,0,0);
+  aiOut=oc;aiOrig=false;aiShow(oc);$('aitog').textContent='Show original';$('aitog').disabled=false;$('aisave').disabled=false;
+  $('aimsg').textContent='Done. Compare with your original, change the options to try another, or save it.';
+ }catch(e){$('aimsg').textContent='Couldn’t generate: '+((e&&e.message)||'try again')+'.';}
+ finally{aiBusy=false;$('aigo').disabled=false;}
+};
+$('aitog').onclick=()=>{if(!aiOut)return;aiOrig=!aiOrig;aiShow(aiOrig?apply(aiSrc,PRESETS.original,700):aiOut);$('aitog').textContent=aiOrig?'Show AI version':'Show original';};
+$('aisave').onclick=async()=>{
+ if(!aiOut)return;
+ const blob=await new Promise(r=>aiOut.toBlob(r,'image/jpeg',.92)),file=new File([blob],'poseup-ai.jpg',{type:'image/jpeg'});
+ try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:'PoseUp photo'});return;}}catch(e){if(e&&e.name==='AbortError')return;}
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=file.name;document.body.append(a);a.click();a.remove();
+};
+$('aix').onclick=()=>{$('ai').hidden=true;};
+$('aibtn').onclick=()=>openAi(snapC);
+$('aibtn2').onclick=()=>openAi(shot);
 $('retry').onclick=startCam;
 startCam();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
