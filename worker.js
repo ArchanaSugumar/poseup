@@ -1,4 +1,4 @@
-// PoseUp backend for Cloudflare Pages (advanced mode).
+// PoseUp backend (Cloudflare Worker with static assets).
 // Serves the static app and answers POST /api/suggest by asking Claude about the camera frame.
 // Secrets to set in Cloudflare: ANTHROPIC_API_KEY (required), APP_PASSCODE (recommended).
 
@@ -51,7 +51,11 @@ export default {
         }]
       })
     });
-    if (!upstream.ok) return json({ error: 'upstream ' + upstream.status }, 502);
+    if (!upstream.ok) {
+      let detail = '';
+      try { const e = await upstream.json(); detail = (e.error && e.error.message) || ''; } catch {}
+      return json({ error: 'Claude API ' + upstream.status + (detail ? ': ' + detail.slice(0, 160) : '') }, 502);
+    }
 
     const data = await upstream.json();
     const text = (data.content || []).map(b => b.text || '').join('');

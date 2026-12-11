@@ -144,11 +144,10 @@ async function suggestPoses(src){
   const image=c.toDataURL('image/jpeg',.7).split(',')[1];
   const res=await fetch('/api/suggest',{method:'POST',headers:{'content-type':'application/json','x-passcode':getPass()},body:JSON.stringify({image})});
   if(res.status===401){localStorage.removeItem('pp_pass');stopLive();msg.textContent='Wrong or missing passcode. Tap Live tips and enter it again.';return;}
-  if(!res.ok)throw new Error('http '+res.status);
-  const r=await res.json();
-  if(r.error)throw new Error(r.error);
+  let r=null;try{r=await res.json();}catch(_){}
+  if(!res.ok||!r||r.error)throw new Error((r&&r.error)||('server '+res.status+(res.status===404||res.status===405?' (backend not found)':'')));
   scene=r;snapC=src;snap=src.toDataURL('image/jpeg',.75);showScene();msg.textContent='';
- }catch(e){msg.textContent='Couldn’t get suggestions. Check your internet and try again.';}finally{busy=false;}
+ }catch(e){msg.textContent='Couldn’t get suggestions: '+((e&&e.message)||'check your internet')+'.';}finally{busy=false;}
 }
 const NS='http://www.w3.org/2000/svg';
 function el(n,a,p){const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);if(p)p.append(e);return e;}

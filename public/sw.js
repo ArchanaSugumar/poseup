@@ -1,5 +1,5 @@
 // Caches the app shell so PoseUp opens instantly. AI calls always go to the network.
-const CACHE = 'poseup-v1';
+const CACHE = 'poseup-v2';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
